@@ -98,6 +98,39 @@
       ]
     }
   },
+  "tie": {
+    "multi": {
+      "templates": [
+        "{user} vừa leo lên ngang {tied} — mấy người hoà nhau rồi nha, hòa bình thế giới 🤝",
+        "Hòa cả làng 🫱🤝🫲 {user} bắt kịp {tied} với cùng *{total}* 🌟, không ai hơn ai cả",
+        "{user} leo tới ngang hàng {tied} luôn, hạng #{rank} giờ có thêm người ở cùng 😄",
+        "Đồng hạng #{rank}: {user} và {tied} đều có *{total}* 🌟 — cạnh tranh hay bạn bè đây? 👀",
+        "Plot twist 🎬 {user} bắt kịp {tied}, giờ mấy người chia nhau hạng #{rank} rồi",
+        "Thuyền hạng #{rank} đông khách quá rồi — {user} vừa lên cùng {tied}, *{total}* 🌟 cả lũ, bơi lên đi thôi 🚣",
+        "Cùng thuyền hết rồi nha: {user} và {tied} đồng điểm *{total}* 🌟 hạng #{rank} — ai bơi nhanh hơn thì lên trước 🌊",
+        "{user} nhảy lên thuyền chung với {tied} luôn — hạng #{rank} giờ chật chội rồi đó, chèo lên thôi 🚣‍♂️💨",
+        "Một con thuyền, nhiều tay chèo 🚣‍♀️ {user} và {tied} cùng *{total}* 🌟 ở hạng #{rank} — ai lên bờ trước thắng"
+      ]
+    },
+    "regular": {
+      "templates": [
+        "{user} vừa bắt kịp {tied} với *{total}* 🌟 — hoà rồi nha, hòa bình nhé đừng đánh nhau 🕊️",
+        "Hòa!! {user} leo ngang {tied} luôn — hạng #{rank} giờ có hai người ngồi 🪑🪑",
+        "{tied} ơi có bạn đồng hạng rồi nè — {user} vừa kịp *{total}* 🌟 rồi đó 🤝",
+        "Cạnh tranh là vậy mà cuối cùng hoà nhau 😂 {user} và {tied} cùng hạng #{rank} với *{total}* 🌟",
+        "{user} đuổi kịp {tied} rồi — *{total}* 🌟 huề, giờ chia ghế hạng #{rank} nha 👯",
+        "Không ai thắng không ai thua hôm nay: {user} và {tied} đồng điểm *{total}* 🌟 ở hạng #{rank} 🤜🤛",
+        "Drama: {user} bắt kịp {tied}. Kịch tính: không ai vượt được ai. Hòa! 🏳️ (hạng #{rank})",
+        "{tied} tưởng an toàn, {user} leo lên ngang luôn — *{total}* 🌟 đồng điểm, hạng #{rank} share đôi 😏",
+        "Ting ting 🔔 {user} và {tied} đều có *{total}* 🌟 — cùng hạng #{rank}, cùng vinh quang",
+        "{user} rượt {tied} cả buổi, cuối cùng huề nhau ở *{total}* 🌟 hạng #{rank} 🥲🤝",
+        "Cùng thuyền rồi kìa {user} và {tied} — *{total}* 🌟 đồng điểm, bơi lên đi thôi 🚣",
+        "{user} leo lên đúng thuyền của {tied} luôn — hạng #{rank} cùng chèo nha 🚣‍♂️",
+        "Ở đây có hai người cùng thuyền hạng #{rank}: {user} và {tied}, ai bơi nhanh hơn thì qua mặt trước nha 🌊",
+        "{tied} ơi có người xuống thuyền cùng rồi — {user} đồng điểm *{total}* 🌟 rồi đó, chèo lên thôi 🚣‍♀️"
+      ]
+    }
+  },
   "surpass": {
     "dethrone": {
       "templates": [

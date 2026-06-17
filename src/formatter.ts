@@ -25,11 +25,12 @@ export function formatLeaderboard(entries: StickerEntry[]): SlackResponse {
   const TRACK_LEN = 20;
   const max = entries[0].count;
   const lines = entries.map((entry, i) => {
-    const medal = MEDALS[i] || `${i + 1}.`;
+    const rank = entries.findIndex((e) => e.count === entry.count);
+    const medal = MEDALS[rank] || `${rank + 1}.`;
     const filled = max > 0 ? Math.round((entry.count / max) * TRACK_LEN) : 0;
-    const flag = i === 0 ? "🏁" : "🏃";
+    const flag = rank === 0 ? "🏁" : "🏃";
     const track = "—".repeat(filled) + flag;
-    if (i === 0) {
+    if (rank === 0) {
       return `${medal} <@${entry.userId}>, you're the champion with *${entry.count}* stickers!`;
     }
     return `${medal} <@${entry.userId}> ${track} *${entry.count}*`;
@@ -146,6 +147,22 @@ export function formatCongratsMessage(ctx: CongratsContext): ChannelMessage {
       gifBlock(pool.gifs),
     ],
   };
+}
+
+export function formatTieMessage(
+  userId: string,
+  tiedIds: string[],
+  total: number,
+  rank: number
+): ChannelMessage {
+  const pool = tiedIds.length > 1 ? templates.tie.multi : templates.tie.regular;
+  const text = interpolate(pick(pool.templates), {
+    user: `<@${userId}>`,
+    tied: tiedIds.map((id) => `<@${id}>`).join(", "),
+    total: total.toString(),
+    rank: rank.toString(),
+  });
+  return { text };
 }
 
 export function formatSurpassMessage(

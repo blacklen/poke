@@ -7,6 +7,7 @@ import {
   formatError,
   formatCongratsMessage,
   formatSurpassMessage,
+  formatTieMessage,
 } from "./formatter";
 
 export interface Env {
@@ -80,14 +81,19 @@ export default {
           })
         );
 
-        // Detect and announce surpassing (only when giving stickers)
+        // Detect and announce surpassing or tying (only when giving stickers)
         if (command.amount > 0) {
           const newRank = rank - 1; // 0-indexed
           const oldRankIdx = oldRank === -1 ? oldLeaderboard.length : oldRank;
-          // Players in old leaderboard that are now behind the target user
-          const surpassed = oldLeaderboard.slice(newRank, oldRankIdx).filter(
+          const candidates = oldLeaderboard.slice(newRank, oldRankIdx).filter(
             (e) => e.userId !== command.targetUserId
           );
+
+          const surpassed = candidates.filter((e) => e.count < newTotal);
+          const tied = leaderboard.filter(
+            (e) => e.userId !== command.targetUserId && e.count === newTotal
+          );
+
           if (surpassed.length > 0) {
             const dethronedChampion =
               oldLeaderboard.length > 0 &&
@@ -97,6 +103,15 @@ export default {
                 command.targetUserId,
                 surpassed.map((e) => e.userId),
                 dethronedChampion
+              )
+            );
+          } else if (tied.length > 0) {
+            await postMessage(
+              formatTieMessage(
+                command.targetUserId,
+                tied.map((e) => e.userId),
+                newTotal,
+                rank
               )
             );
           }
