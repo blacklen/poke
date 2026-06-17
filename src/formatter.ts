@@ -24,17 +24,33 @@ export function formatLeaderboard(entries: StickerEntry[]): SlackResponse {
 
   const TRACK_LEN = 20;
   const max = entries[0].count;
-  const lines = entries.map((entry, i) => {
-    const rank = entries.findIndex((e) => e.count === entry.count);
-    const medal = MEDALS[rank] || `${rank + 1}.`;
-    const filled = max > 0 ? Math.round((entry.count / max) * TRACK_LEN) : 0;
-    const flag = rank === 0 ? "🏁" : "🏃";
-    const track = "—".repeat(filled) + flag;
-    if (rank === 0) {
-      return `${medal} <@${entry.userId}>, you're the champion with *${entry.count}* stickers!`;
+
+  // Group tied users into single rows
+  const groups: { count: number; userIds: string[] }[] = [];
+  for (const entry of entries) {
+    const last = groups[groups.length - 1];
+    if (last && last.count === entry.count) {
+      last.userIds.push(entry.userId);
+    } else {
+      groups.push({ count: entry.count, userIds: [entry.userId] });
     }
-    return `${medal} <@${entry.userId}> ${track} *${entry.count}*`;
-  });
+  }
+
+  const lines: string[] = [];
+  let position = 0;
+  for (const group of groups) {
+    const medal = MEDALS[position] || `${position + 1}.`;
+    const names = group.userIds.map((id) => `<@${id}>`).join(" - ");
+    if (position === 0) {
+      const suffix = group.userIds.length > 1 ? "are co-champions 👑👑" : "is the champion 👑";
+      lines.push(`🥇 ${names} ${suffix} with *${group.count}* stickers!`);
+    } else {
+      const filled = Math.round((group.count / max) * TRACK_LEN);
+      const track = "—".repeat(filled) + "🏃";
+      lines.push(`${medal} ${names} ${track} *${group.count}*`);
+    }
+    position += group.userIds.length;
+  }
 
   return {
     response_type: "ephemeral",
