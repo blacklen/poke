@@ -1,5 +1,20 @@
 {
   "congrats": {
+    "firstJoin": {
+      "templates": [
+        "Ơ kìa người mới 👋 {user} vừa lên bảng với 🌟 đầu tiên — chào mừng gia nhập, hạng #{rank} nha",
+        "Lính mới điểm danh 🫡 {user} khai trương *{total}* 🌟 — welcome lên thuyền, hạng #{rank} đó",
+        "Tân binh xuất hiện 🐣 {user} có 🌟 đầu đời rồi, đứng hạng #{rank} — từ từ leo lên nha",
+        "{user} vừa mở hàng 🌟 đầu tiên 🎉 chính thức có tên trên bảng, hạng #{rank} luôn nè",
+        "Chào người mới {user} 🙌 sticker khai trương *{total}* 🌟 đã về — hạng #{rank}, hành trình bắt đầu thôi",
+        "Có người mới nhập hội kìa 👀 {user} nhận 🌟 đầu tiên, tạm đứng hạng #{rank} — cố lên nha tân binh 💪"
+      ],
+      "gifs": [
+        "https://media.giphy.com/media/111ebonMs90YLu/giphy.gif",
+        "https://media.giphy.com/media/artj92V8o75VPL7AeQ/giphy.gif",
+        "https://media.giphy.com/media/xT5LMHxhOfscxPfIfm/giphy.gif"
+      ]
+    },
     "champion": {
       "templates": [
         "Trời ơi biến, {user} top 1 rồi kìa mọi người ơiiii 👑",

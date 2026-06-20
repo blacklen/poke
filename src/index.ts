@@ -58,7 +58,13 @@ export default {
 
         // Get leaderboard to find recipient's new rank
         const leaderboard = await getLeaderboard(env.LEADERBOARD);
-        const rank = leaderboard.findIndex((e) => e.userId === command.targetUserId) + 1;
+        const idx = leaderboard.findIndex((e) => e.userId === command.targetUserId);
+        // First sticker: KV is eventually consistent, so the just-written key
+        // may not be in the list yet. Fall back to ranking by count comparison.
+        const rank =
+          idx === -1
+            ? leaderboard.filter((e) => e.count > newTotal).length + 1
+            : idx + 1;
 
         const postMessage = (message: { text: string; blocks?: object[] }) =>
           fetch("https://slack.com/api/chat.postMessage", {

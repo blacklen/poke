@@ -136,10 +136,12 @@ export interface CongratsContext {
 }
 
 export function formatCongratsMessage(ctx: CongratsContext): ChannelMessage {
-  const { champion, milestone, bigDrop, regular } = templates.congrats;
+  const { firstJoin, champion, milestone, bigDrop, regular } = templates.congrats;
 
   let pool: { templates: string[]; gifs: string[] } = regular;
-  if (ctx.rank === 1) {
+  if (ctx.oldTotal === 0 && ctx.newTotal > 0) {
+    pool = firstJoin;
+  } else if (ctx.rank === 1) {
     pool = champion;
   } else if (
     milestone.thresholds.some((m) => ctx.oldTotal < m && ctx.newTotal >= m)
