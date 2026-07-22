@@ -76,16 +76,17 @@ export default {
             body: JSON.stringify({ channel: channelId, ...message }),
           });
 
-        // Post congratulatory message to the recipient
-        await postMessage(
-          formatCongratsMessage({
-            userId: command.targetUserId,
-            newTotal,
-            oldTotal,
-            rank,
-            amount: command.amount,
-          })
-        );
+        // Gather all applicable messages, then send them as a single post
+        // so multiple triggers (e.g. reaching #1 while dethroning the
+        // previous champion) don't show up as separate spammy messages.
+        const congratsMessage = formatCongratsMessage({
+          userId: command.targetUserId,
+          newTotal,
+          oldTotal,
+          rank,
+          amount: command.amount,
+        });
+        const messages = [congratsMessage];
 
         // Detect and announce surpassing or tying (only when giving stickers)
         if (command.amount > 0) {
@@ -104,7 +105,14 @@ export default {
             const dethronedChampion =
               oldLeaderboard.length > 0 &&
               surpassed.some((e) => e.userId === oldLeaderboard[0].userId);
-            await postMessage(
+            if (dethronedChampion) {
+              // The dethrone gif is more specific/exciting than the generic
+              // champion gif, so drop the latter to avoid showing two gifs.
+              congratsMessage.blocks = congratsMessage.blocks?.filter(
+                (b) => b.type !== "image"
+              );
+            }
+            messages.push(
               formatSurpassMessage(
                 command.targetUserId,
                 surpassed.map((e) => e.userId),
@@ -112,7 +120,7 @@ export default {
               )
             );
           } else if (tied.length > 0) {
-            await postMessage(
+            messages.push(
               formatTieMessage(
                 command.targetUserId,
                 tied.map((e) => e.userId),
@@ -122,6 +130,19 @@ export default {
             );
           }
         }
+
+        await postMessage({
+          text: messages.map((m) => m.text).join("\n\n"),
+          blocks: messages.flatMap(
+            (m) =>
+              m.blocks ?? [
+                {
+                  type: "section" as const,
+                  text: { type: "mrkdwn", text: m.text },
+                },
+              ]
+          ),
+        });
 
         // Return empty 200 to suppress the slash command text
         return new Response("", { status: 200 });
