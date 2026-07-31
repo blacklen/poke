@@ -79,14 +79,15 @@ export default {
         // Gather all applicable messages, then send them as a single post
         // so multiple triggers (e.g. reaching #1 while dethroning the
         // previous champion) don't show up as separate spammy messages.
-        const congratsMessage = formatCongratsMessage({
-          userId: command.targetUserId,
-          newTotal,
-          oldTotal,
-          rank,
-          amount: command.amount,
-        });
-        const messages = [congratsMessage];
+        const messages = [
+          formatCongratsMessage({
+            userId: command.targetUserId,
+            newTotal,
+            oldTotal,
+            rank,
+            amount: command.amount,
+          }),
+        ];
 
         // Detect and announce surpassing or tying (only when giving stickers)
         if (command.amount > 0) {
@@ -105,13 +106,6 @@ export default {
             const dethronedChampion =
               oldLeaderboard.length > 0 &&
               surpassed.some((e) => e.userId === oldLeaderboard[0].userId);
-            if (dethronedChampion) {
-              // The dethrone gif is more specific/exciting than the generic
-              // champion gif, so drop the latter to avoid showing two gifs.
-              congratsMessage.blocks = congratsMessage.blocks?.filter(
-                (b) => b.type !== "image"
-              );
-            }
             messages.push(
               formatSurpassMessage(
                 command.targetUserId,
@@ -131,17 +125,21 @@ export default {
           }
         }
 
+        // Stack every message's text first, then append a single gif at the
+        // end (the last/most specific one, e.g. dethrone over plain champion)
+        // so we never end up with a gif sandwiched between texts or repeated.
+        const textBlocks = messages.map((m) => ({
+          type: "section" as const,
+          text: { type: "mrkdwn", text: m.text },
+        }));
+        const gifBlocks = messages.flatMap(
+          (m) => m.blocks?.filter((b) => b.type === "image") ?? []
+        );
+        const lastGif = gifBlocks[gifBlocks.length - 1];
+
         await postMessage({
           text: messages.map((m) => m.text).join("\n\n"),
-          blocks: messages.flatMap(
-            (m) =>
-              m.blocks ?? [
-                {
-                  type: "section" as const,
-                  text: { type: "mrkdwn", text: m.text },
-                },
-              ]
-          ),
+          blocks: lastGif ? [...textBlocks, lastGif] : textBlocks,
         });
 
         // Return empty 200 to suppress the slash command text
