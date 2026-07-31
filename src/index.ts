@@ -125,21 +125,23 @@ export default {
           }
         }
 
-        // Stack every message's text first, then append a single gif at the
-        // end (the last/most specific one, e.g. dethrone over plain champion)
-        // so we never end up with a gif sandwiched between texts or repeated.
-        const textBlocks = messages.map((m) => ({
+        // Stack every message's text on its own line in one section block,
+        // then append a single gif at the end (the last/most specific one,
+        // e.g. dethrone over plain champion) so we never end up with a gif
+        // sandwiched between texts or repeated.
+        const combinedText = messages.map((m) => m.text).join("\n");
+        const textBlock = {
           type: "section" as const,
-          text: { type: "mrkdwn", text: m.text },
-        }));
+          text: { type: "mrkdwn", text: combinedText },
+        };
         const gifBlocks = messages.flatMap(
           (m) => m.blocks?.filter((b) => b.type === "image") ?? []
         );
         const lastGif = gifBlocks[gifBlocks.length - 1];
 
         await postMessage({
-          text: messages.map((m) => m.text).join("\n\n"),
-          blocks: lastGif ? [...textBlocks, lastGif] : textBlocks,
+          text: combinedText,
+          blocks: lastGif ? [textBlock, lastGif] : [textBlock],
         });
 
         // Return empty 200 to suppress the slash command text
