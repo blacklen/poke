@@ -129,7 +129,7 @@ export default {
         // then append a single gif at the end (the last/most specific one,
         // e.g. dethrone over plain champion) so we never end up with a gif
         // sandwiched between texts or repeated.
-        const combinedText = messages.map((m) => m.text).join("\n");
+        const combinedText = messages.map((m) => m.text).join("\n\n");
         const textBlock = {
           type: "section" as const,
           text: { type: "mrkdwn", text: combinedText },
