@@ -67,7 +67,7 @@ Go back to your Slack app settings and update the **Request URL** to your deploy
 
 `/poke reset confirm` closes the current season. The whole board is saved to the separate `ARCHIVE` KV namespace and the live board (`LEADERBOARD`) is cleared, so everyone starts again from 0.
 
-- **Anyone can run it.** There is no permission check, so `/poke reset` and `/poke reset undo` without `confirm` only show a preview and change nothing.
+- **Only allowed people can run it.** `/poke reset confirm` and `/poke reset undo confirm` work only for the Slack user IDs in `RESET_ALLOWED_USERS` in `wrangler.toml` (comma-separated; empty means nobody). To add someone, copy their ID from their Slack profile (**⋮** → **Copy member ID**), add it there and deploy again. Everyone can still use the previews (without `confirm`) and `/poke history`.
 - **Stored by end time.** Each season is one key in `ARCHIVE`, named after the moment it was closed in Vietnam time (UTC+7), e.g. `2026-12-21T10:15:00+07:00`. Only the end date is kept: no start date and no season name. Season numbers (`#1`, `#2`, ...) come from the order of the keys, skipping seasons that were undone. Resets are manual, there is no schedule.
 - **Never deleted.** Keys in `ARCHIVE` are never removed. An undone season is only marked with `restoredAt` / `restoredBy`.
 - **Undo any time.** `/poke reset undo confirm` restores the latest season that was not undone. Each user's archived points are **added** to their current points (`updatedAt` keeps the newer value), except for users whose points a failed reset never cleared: those are already on the board and stay as they are. Run it again to go back one more season, one at a time.

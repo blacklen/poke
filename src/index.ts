@@ -12,6 +12,7 @@ import {
   formatLeaderboard,
   formatHelp,
   formatError,
+  formatNotAllowed,
   formatCongratsMessage,
   formatSurpassMessage,
   formatTieMessage,
@@ -29,6 +30,15 @@ export interface Env {
   ARCHIVE: KVNamespace;
   SLACK_SIGNING_SECRET: string;
   SLACK_BOT_TOKEN: string;
+  RESET_ALLOWED_USERS?: string; // Slack user IDs, comma-separated
+}
+
+/** People allowed to run `reset confirm` and `reset undo confirm`. Empty = nobody. */
+function resetAllowedUsers(env: Env): string[] {
+  return (env.RESET_ALLOWED_USERS ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
 }
 
 export default {
@@ -68,6 +78,17 @@ export default {
       });
 
     let responseBody;
+
+    // Closing or undoing a season changes everyone's scores: allowed people only
+    if (
+      (command.action === "reset" || command.action === "undo") &&
+      command.confirm
+    ) {
+      const allowed = resetAllowedUsers(env);
+      if (!allowed.includes(userId)) {
+        return Response.json(formatNotAllowed(allowed));
+      }
+    }
 
     switch (command.action) {
       case "give": {
