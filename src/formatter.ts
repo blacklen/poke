@@ -1,27 +1,13 @@
+import type { Season } from "./archive";
 import type { StickerEntry } from "./stickers";
 import templates from "./templates.json";
 
 const MEDALS = ["🥇", "🥈", "🥉"];
 
 /**
- * Format the leaderboard display.
+ * Build the ranking rows (tied users grouped, medals, track) for a non-empty, pre-sorted list.
  */
-export function formatLeaderboard(entries: StickerEntry[]): SlackResponse {
-  if (entries.length === 0) {
-    return {
-      response_type: "ephemeral",
-      blocks: [
-        {
-          type: "section",
-          text: {
-            type: "mrkdwn",
-            text: "🏆 *Sticker Leaderboard*\n\n_No stickers yet! Use `/poke @user +1` to get started._",
-          },
-        },
-      ],
-    };
-  }
-
+function buildRankingLines(entries: StickerEntry[]): string[] {
   const TRACK_LEN = 20;
   const max = entries[0].count;
 
@@ -51,6 +37,30 @@ export function formatLeaderboard(entries: StickerEntry[]): SlackResponse {
     }
     position += group.userIds.length;
   }
+
+  return lines;
+}
+
+/**
+ * Format the leaderboard display.
+ */
+export function formatLeaderboard(entries: StickerEntry[]): SlackResponse {
+  if (entries.length === 0) {
+    return {
+      response_type: "ephemeral",
+      blocks: [
+        {
+          type: "section",
+          text: {
+            type: "mrkdwn",
+            text: "🏆 *Sticker Leaderboard*\n\n_No stickers yet! Use `/poke @user +1` to get started._",
+          },
+        },
+      ],
+    };
+  }
+
+  const lines = buildRankingLines(entries);
 
   return {
     response_type: "ephemeral",
@@ -83,6 +93,12 @@ export function formatHelp(): SlackResponse {
             "• `/poke @user +1` — Give stickers 🌟",
             "• `/poke @user -1` — Remove stickers",
             "• `/poke leaderboard` — View rankings 🏆",
+            "• `/poke reset` — Preview closing the season",
+            "• `/poke reset confirm` — Close the season and reset the board",
+            "• `/poke reset undo` — Preview undoing the last reset",
+            "• `/poke reset undo confirm` — Undo the last reset (adds its points back)",
+            "• `/poke history` — List past seasons",
+            "• `/poke history <n>` — View the full board of season n",
             "• `/poke help` — Show this message",
           ].join("\n"),
         },
@@ -206,6 +222,153 @@ export function formatSurpassMessage(
     };
   }
   return { text };
+}
+
+function ephemeral(text: string): SlackResponse {
+  return {
+    response_type: "ephemeral",
+    blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
+  };
+}
+
+function channelMessage(text: string): ChannelMessage {
+  return {
+    text,
+    blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
+  };
+}
+
+/** "YYYY-MM-DDTHH:mm:ss+07:00" -> "dd/MM/yyyy" */
+function formatSeasonDate(closedAt: string): string {
+  const [year, month, day] = closedAt.slice(0, 10).split("-");
+  return `${day}/${month}/${year}`;
+}
+
+function topThreeLines(entries: StickerEntry[]): string[] {
+  return entries
+    .slice(0, 3)
+    .map((entry, i) => `${MEDALS[i]} <@${entry.userId}> — *${entry.count}*`);
+}
+
+function championNames(entries: StickerEntry[]): string {
+  return entries
+    .filter((entry) => entry.count === entries[0].count)
+    .map((entry) => `<@${entry.userId}>`)
+    .join(" - ");
+}
+
+/**
+ * Preview of closing the season (ephemeral).
+ */
+export function formatResetPreview(entries: StickerEntry[]): SlackResponse {
+  if (entries.length === 0) {
+    return ephemeral("🏁 *Close season*\n\n_The board is empty, there is nothing to close._");
+  }
+
+  return ephemeral(
+    [
+      "🏁 *Close season*",
+      "",
+      `${entries.length} people are on the board. Top 3:`,
+      ...topThreeLines(entries),
+      "",
+      "Type `/poke reset confirm` to close the season and clear the board.",
+    ].join("\n")
+  );
+}
+
+/**
+ * Preview of undoing the latest closed season (ephemeral).
+ */
+export function formatUndoPreview(season: Season | null): SlackResponse {
+  if (!season) {
+    return ephemeral("↩️ *Undo reset*\n\n_There is no closed season to undo._");
+  }
+
+  return ephemeral(
+    [
+      "↩️ *Undo reset*",
+      "",
+      `Season #${season.number} — ended ${formatSeasonDate(season.closedAt)}, closed by <@${season.closedBy}>. Top 3:`,
+      ...topThreeLines(season.entries),
+      "",
+      "Its points will be *added* back to the current board. Points a failed reset left there are not added twice.",
+      "If you just reset, wait about a minute before undoing.",
+      "Type `/poke reset undo confirm` to undo.",
+    ].join("\n")
+  );
+}
+
+/**
+ * Channel announcement after closing a season (Vietnamese).
+ */
+export function formatSeasonClosed(season: Season): ChannelMessage {
+  return channelMessage(
+    [
+      `🏁 <@${season.closedBy}> đã chốt mùa *#${season.number}* (kết thúc ${formatSeasonDate(season.closedAt)}).`,
+      "",
+      `👑 Nhà vô địch: ${championNames(season.entries)} với *${season.entries[0].count}* sticker!`,
+      "",
+      "Top 3:",
+      ...topThreeLines(season.entries),
+      "",
+      "Điểm của mùa này đã được xoá khỏi bảng. Chốt nhầm? Gõ `/poke reset undo` để hoàn tác.",
+    ].join("\n")
+  );
+}
+
+/**
+ * Channel announcement after undoing a season (Vietnamese).
+ */
+export function formatSeasonRestored(season: Season): ChannelMessage {
+  return channelMessage(
+    `↩️ <@${season.restoredBy}> đã hoàn tác lần chốt mùa *#${season.number}* (kết thúc ${formatSeasonDate(season.closedAt)}). Điểm của mùa đó đã được cộng lại vào bảng hiện tại.`
+  );
+}
+
+/**
+ * Channel notice when closing or undoing a season failed (Vietnamese).
+ */
+export function formatSeasonActionFailed(kind: "reset" | "undo"): ChannelMessage {
+  if (kind === "reset") {
+    return channelMessage(
+      "⚠️ Chốt mùa thất bại, bảng điểm có thể còn nguyên hoặc mới xoá được một phần. Đợi khoảng một phút rồi gõ lại `/poke reset confirm`: nếu mùa đã được lưu, lệnh sẽ chốt nốt đúng mùa đó và giữ lại điểm cho thêm sau khi lỗi. Hoàn tác bằng `/poke reset undo confirm` cũng không cộng đôi."
+    );
+  }
+  return channelMessage("⚠️ Hoàn tác thất bại, có thể mới cộng lại được một phần điểm. Đừng gõ lại ngay: hãy kiểm tra `/poke leaderboard` và `/poke reset undo` (còn hiện mùa đó nghĩa là chưa hoàn tác được).");
+}
+
+/**
+ * List of closed seasons (ephemeral).
+ */
+export function formatHistory(seasons: Season[]): SlackResponse {
+  if (seasons.length === 0) {
+    return ephemeral("📜 *Season history*\n\n_No season has been closed yet._");
+  }
+
+  const lines = seasons.map(
+    (season) =>
+      `• Season #${season.number} · ended ${formatSeasonDate(season.closedAt)} · 👑 ${championNames(season.entries)} (*${season.entries[0].count}*)`
+  );
+
+  return ephemeral(
+    [
+      "📜 *Season history*",
+      "",
+      ...lines,
+      "",
+      "_Use `/poke history <season number>` to see a full season._",
+    ].join("\n")
+  );
+}
+
+/**
+ * Full board of a closed season (ephemeral).
+ */
+export function formatSeason(season: Season): SlackResponse {
+  return ephemeral(
+    `🏆 *Season #${season.number}* — ended ${formatSeasonDate(season.closedAt)}\n\n${buildRankingLines(season.entries).join("\n")}`
+  );
 }
 
 type MessageBlock =
