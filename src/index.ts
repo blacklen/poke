@@ -2,22 +2,37 @@ import { verifySlackRequest } from "./verify";
 import { parseCommand } from "./commands";
 import { updateStickers, getLeaderboard } from "./stickers";
 import {
+  closeSeason,
+  restoreSeason,
+  listActiveSeasons,
+  getLatestActiveSeason,
+  getSeasonByNumber,
+} from "./archive";
+import {
   formatLeaderboard,
   formatHelp,
   formatError,
   formatCongratsMessage,
   formatSurpassMessage,
   formatTieMessage,
+  formatResetPreview,
+  formatUndoPreview,
+  formatSeasonClosed,
+  formatSeasonRestored,
+  formatSeasonActionFailed,
+  formatHistory,
+  formatSeason,
 } from "./formatter";
 
 export interface Env {
   LEADERBOARD: KVNamespace;
+  ARCHIVE: KVNamespace;
   SLACK_SIGNING_SECRET: string;
   SLACK_BOT_TOKEN: string;
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     // Only accept POST requests
     if (request.method !== "POST") {
       return new Response("Method not allowed", { status: 405 });
@@ -37,9 +52,20 @@ export default {
     const params = new URLSearchParams(body);
     const text = params.get("text") || "";
     const channelId = params.get("channel_id") || "";
+    const userId = params.get("user_id") || "";
 
     // Parse the command
     const command = parseCommand(text);
+
+    const postMessage = (message: { text: string; blocks?: object[] }) =>
+      fetch("https://slack.com/api/chat.postMessage", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${env.SLACK_BOT_TOKEN}`,
+        },
+        body: JSON.stringify({ channel: channelId, ...message }),
+      });
 
     let responseBody;
 
@@ -65,16 +91,6 @@ export default {
           idx === -1
             ? leaderboard.filter((e) => e.count > newTotal).length + 1
             : idx + 1;
-
-        const postMessage = (message: { text: string; blocks?: object[] }) =>
-          fetch("https://slack.com/api/chat.postMessage", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${env.SLACK_BOT_TOKEN}`,
-            },
-            body: JSON.stringify({ channel: channelId, ...message }),
-          });
 
         // Gather all applicable messages, then send them as a single post
         // so multiple triggers (e.g. reaching #1 while dethroning the
@@ -151,6 +167,81 @@ export default {
       case "leaderboard": {
         const entries = await getLeaderboard(env.LEADERBOARD);
         responseBody = formatLeaderboard(entries);
+        break;
+      }
+
+      case "reset": {
+        const entries = await getLeaderboard(env.LEADERBOARD);
+
+        // Preview only, or nothing to close: no writes
+        if (!command.confirm || entries.length === 0) {
+          responseBody = formatResetPreview(entries);
+          break;
+        }
+
+        ctx.waitUntil(
+          (async () => {
+            try {
+              const season = await closeSeason(
+                env.LEADERBOARD,
+                env.ARCHIVE,
+                userId,
+                entries
+              );
+              await postMessage(formatSeasonClosed(season));
+            } catch (err) {
+              console.error("Failed to close season:", err);
+              await postMessage(formatSeasonActionFailed("reset"));
+            }
+          })()
+        );
+
+        // Return empty 200 to suppress the slash command text
+        return new Response("", { status: 200 });
+      }
+
+      case "undo": {
+        const season = await getLatestActiveSeason(env.ARCHIVE);
+
+        // Preview only, or nothing to undo: no writes
+        if (!command.confirm || !season) {
+          responseBody = formatUndoPreview(season);
+          break;
+        }
+
+        ctx.waitUntil(
+          (async () => {
+            try {
+              const restored = await restoreSeason(
+                env.LEADERBOARD,
+                env.ARCHIVE,
+                season,
+                userId
+              );
+              await postMessage(formatSeasonRestored(restored));
+            } catch (err) {
+              console.error("Failed to restore season:", err);
+              await postMessage(formatSeasonActionFailed("undo"));
+            }
+          })()
+        );
+
+        // Return empty 200 to suppress the slash command text
+        return new Response("", { status: 200 });
+      }
+
+      case "history": {
+        if (command.season === undefined) {
+          responseBody = formatHistory(await listActiveSeasons(env.ARCHIVE));
+          break;
+        }
+
+        const season = await getSeasonByNumber(env.ARCHIVE, command.season);
+        responseBody = season
+          ? formatSeason(season)
+          : formatError(
+              `Season #${command.season} not found. Use \`/poke history\` to list seasons.`
+            );
         break;
       }
 

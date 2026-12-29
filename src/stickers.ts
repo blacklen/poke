@@ -2,11 +2,17 @@ export interface StickerEntry {
   userId: string;
   count: number;
   updatedAt: number;
+  since?: number;
 }
 
-interface StickerRecord {
+export interface StickerRecord {
   count: number;
   updatedAt: number;
+  /**
+   * When this count started from 0. A board record with the same `since` as an archived
+   * entry still holds that season's points. Missing on records written before this field.
+   */
+  since?: number;
 }
 
 /**
@@ -20,12 +26,26 @@ function parseRecord(value: string | null): StickerRecord {
   try {
     const parsed = JSON.parse(value);
     if (typeof parsed === "object" && parsed !== null) {
-      return { count: parsed.count || 0, updatedAt: parsed.updatedAt || 0 };
+      return {
+        count: parsed.count || 0,
+        updatedAt: parsed.updatedAt || 0,
+        since: parsed.since,
+      };
     }
     return { count: parsed || 0, updatedAt: 0 };
   } catch {
     return { count: parseInt(value, 10) || 0, updatedAt: 0 };
   }
+}
+
+/**
+ * Get the raw record (count + updatedAt) for a single user.
+ */
+export async function getRecord(
+  kv: KVNamespace,
+  userId: string
+): Promise<StickerRecord> {
+  return parseRecord(await kv.get(userId));
 }
 
 /**
@@ -39,9 +59,10 @@ export async function updateStickers(
 ): Promise<number> {
   const current = parseRecord(await kv.get(userId));
   const newCount = Math.max(0, current.count + amount);
+  const since = current.count === 0 ? Date.now() : current.since;
   await kv.put(
     userId,
-    JSON.stringify({ count: newCount, updatedAt: Date.now() })
+    JSON.stringify({ count: newCount, updatedAt: Date.now(), since })
   );
   return newCount;
 }

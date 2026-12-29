@@ -9,6 +9,12 @@ A serverless Slack leaderboard — give and track stickers with `/poke`.
 | `/poke @user +1` | Give 🌟 sticker(s) |
 | `/poke @user -1` | Remove 🌟 sticker(s) |
 | `/poke leaderboard` | Show rankings 🏆 |
+| `/poke reset` | Preview closing the current season (nothing is changed) |
+| `/poke reset confirm` | Close the season: archive the board and start again from 0 |
+| `/poke reset undo` | Preview restoring the latest closed season (nothing is changed) |
+| `/poke reset undo confirm` | Restore the latest closed season, adding its points back to the board |
+| `/poke history` | List closed seasons |
+| `/poke history <n>` | Show the full board of season `n` |
 | `/poke help` | Show usage |
 
 ## Setup
@@ -36,6 +42,13 @@ npx wrangler kv namespace create LEADERBOARD
 npx wrangler kv namespace create LEADERBOARD --preview
 # Copy the `preview_id` output into wrangler.toml
 
+# Create the archive namespace (closed seasons are stored here)
+npx wrangler kv namespace create ARCHIVE
+# Copy the `id` output into wrangler.toml (binding ARCHIVE)
+
+npx wrangler kv namespace create ARCHIVE --preview
+# Copy the `preview_id` output into wrangler.toml (binding ARCHIVE)
+
 # Set your Slack signing secret (from Slack App → Basic Information → App Credentials)
 npx wrangler secret put SLACK_SIGNING_SECRET
 
@@ -49,6 +62,55 @@ npm run deploy
 ### 3. Update Slack
 
 Go back to your Slack app settings and update the **Request URL** to your deployed Worker URL.
+
+## Seasons: reset and undo
+
+`/poke reset confirm` closes the current season. The whole board is saved to the separate `ARCHIVE` KV namespace and the live board (`LEADERBOARD`) is cleared, so everyone starts again from 0.
+
+- **Anyone can run it.** There is no permission check, so `/poke reset` and `/poke reset undo` without `confirm` only show a preview and change nothing.
+- **Stored by end time.** Each season is one key in `ARCHIVE`, named after the moment it was closed in Vietnam time (UTC+7), e.g. `2026-12-21T10:15:00+07:00`. Only the end date is kept: no start date and no season name. Season numbers (`#1`, `#2`, ...) come from the order of the keys, skipping seasons that were undone. Resets are manual, there is no schedule.
+- **Never deleted.** Keys in `ARCHIVE` are never removed. An undone season is only marked with `restoredAt` / `restoredBy`.
+- **Undo any time.** `/poke reset undo confirm` restores the latest season that was not undone. Each user's archived points are **added** to their current points (`updatedAt` keeps the newer value), except for users whose points a failed reset never cleared: those are already on the board and stay as they are. Run it again to go back one more season, one at a time.
+- **Posted to the channel.** The close and undo messages are posted in the channel where the command was typed, like `/poke @user +1`.
+- **If a reset fails halfway.** The season may already be saved while some scores are still on the board. Wait about a minute, then run `/poke reset confirm` again: it finishes clearing that same season instead of creating a new one. Points given after the failure stay on the board, so it is not necessarily empty afterwards. `/poke reset undo confirm` also works right away and does not count the leftover scores twice.
+
+Things to know:
+
+- KV is eventually consistent. For about a minute after a reset, other edges may still read the old scores, so a `+1` given then builds on the old number, and an undo in that window can merge wrongly. Wait about a minute after a reset before running undo.
+- A `-1` given right after a reset is lost on undo: scores do not go below 0, so there is nothing recorded to subtract and the archived points come back in full.
+- A reset or undo touches every user on the board with one KV operation each, and a Worker request is limited to 1000 KV operations. That caps the board at roughly 400 people.
+
+### Manual backup before the first reset
+
+Export the current board once before the first `/poke reset confirm`. With wrangler 3:
+
+```bash
+# List the keys of the LEADERBOARD namespace
+npx wrangler kv key list --binding LEADERBOARD
+
+# Read each key
+npx wrangler kv key get --binding LEADERBOARD <key>
+```
+
+Put the results in one JSON file as an array of `{ "key", "value" }` objects, where `value` is the string stored for that key:
+
+```json
+[
+  { "key": "U12345", "value": "{\"count\":5,\"updatedAt\":1760000000000}" }
+]
+```
+
+Check the flags (for example whether `--remote` is needed to reach the deployed namespace) with `npx wrangler kv key list --help`.
+
+### Manual restore from a backup
+
+Only use this if the board itself is damaged. It **overwrites** the stored value of every key in the file:
+
+```bash
+npx wrangler kv bulk put --binding LEADERBOARD <file>
+```
+
+Check the flags with `npx wrangler kv bulk put --help`. For a normal mistaken reset, use `/poke reset undo confirm` instead.
 
 ## Local Development
 
@@ -68,6 +130,7 @@ src/
 ├── verify.ts      # Slack signature verification (HMAC-SHA256)
 ├── commands.ts    # Slash command parser
 ├── stickers.ts    # KV-backed sticker storage
+├── archive.ts     # Closed seasons: close, list, restore (ARCHIVE namespace)
 └── formatter.ts   # Slack Block Kit message formatting
 ```
 
