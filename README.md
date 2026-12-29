@@ -9,10 +9,7 @@ A serverless Slack leaderboard — give and track stickers with `/poke`.
 | `/poke @user +1` | Give 🌟 sticker(s) |
 | `/poke @user -1` | Remove 🌟 sticker(s) |
 | `/poke leaderboard` | Show rankings 🏆 |
-| `/poke reset` | Preview closing the current season (nothing is changed) |
-| `/poke reset confirm` | Close the season: archive the board and start again from 0 |
-| `/poke reset undo` | Preview restoring the latest closed season (nothing is changed) |
-| `/poke reset undo confirm` | Restore the latest closed season, adding its points back to the board |
+| `/poke reset` | Close the season: a popup asks first, then the board is archived and starts again from 0 |
 | `/poke history` | List closed seasons |
 | `/poke history <n>` | Show the full board of season `n` |
 | `/poke help` | Show usage |
@@ -27,7 +24,8 @@ A serverless Slack leaderboard — give and track stickers with `/poke`.
    - Request URL: `https://slack-poker.<your-account>.workers.dev` (update after deploy)
    - Short Description: `Give and track stickers`
 3. Under **OAuth & Permissions**, add the `chat:write` bot scope
-4. **Install App** to your workspace
+4. Under **Interactivity & Shortcuts**, turn on **Interactivity** and set its **Request URL** to the same URL as the command. The reset popup and the undo button need it
+5. **Install App** to your workspace
 
 ### 2. Deploy the Worker
 
@@ -61,18 +59,18 @@ npm run deploy
 
 ### 3. Update Slack
 
-Go back to your Slack app settings and update the **Request URL** to your deployed Worker URL.
+Go back to your Slack app settings and update both **Request URLs** (the `/poke` command and **Interactivity**) to your deployed Worker URL.
 
 ## Seasons: reset and undo
 
-`/poke reset confirm` closes the current season. The whole board is saved to the separate `ARCHIVE` KV namespace and the live board (`LEADERBOARD`) is cleared, so everyone starts again from 0.
+`/poke reset` opens a popup with the top 3. Pressing **Chốt mùa** closes the season: the whole board is saved to the separate `ARCHIVE` KV namespace and the live board (`LEADERBOARD`) is cleared, so everyone starts again from 0.
 
-- **Only allowed people can run it.** `/poke reset confirm` and `/poke reset undo confirm` work only for the Slack user IDs in `RESET_ALLOWED_USERS` in `wrangler.toml` (comma-separated; empty means nobody). To add someone, copy their ID from their Slack profile (**⋮** → **Copy member ID**), add it there and deploy again. Everyone can still use the previews (without `confirm`) and `/poke history`.
+- **Only allowed people can do it.** `/poke reset` and the undo button work only for the Slack user IDs in `RESET_ALLOWED_USERS` in `wrangler.toml` (comma-separated; empty means nobody). To add someone, copy their ID from their Slack profile (**⋮** → **Copy member ID**), add it there and deploy again. Everyone can use `/poke history`.
 - **Stored by end time.** Each season is one key in `ARCHIVE`, named after the moment it was closed in Vietnam time (UTC+7), e.g. `2026-12-21T10:15:00+07:00`. Only the end date is kept: no start date and no season name. Season numbers (`#1`, `#2`, ...) come from the order of the keys, skipping seasons that were undone. Resets are manual, there is no schedule.
 - **Never deleted.** Keys in `ARCHIVE` are never removed. An undone season is only marked with `restoredAt` / `restoredBy`.
-- **Undo any time.** `/poke reset undo confirm` restores the latest season that was not undone. Each user's archived points are **added** to their current points (`updatedAt` keeps the newer value), except for users whose points a failed reset never cleared: those are already on the board and stay as they are. Run it again to go back one more season, one at a time.
-- **Posted to the channel.** The close and undo messages are posted in the channel where the command was typed, like `/poke @user +1`.
-- **If a reset fails halfway.** The season may already be saved while some scores are still on the board. Wait about a minute, then run `/poke reset confirm` again: it finishes clearing that same season instead of creating a new one. Points given after the failure stay on the board, so it is not necessarily empty afterwards. `/poke reset undo confirm` also works right away and does not count the leftover scores twice.
+- **Undo any time.** The **Hoàn tác** button under the announcement restores that season. It only works for the latest season that was not undone. Each user's archived points are **added** to their current points (`updatedAt` keeps the newer value), except for users whose points a failed reset never cleared: those are already on the board and stay as they are. To go back one more season, press the button under the announcement before it. There is no undo command: if the announcement was deleted, the season can only be restored by hand from `ARCHIVE`.
+- **Posted to the channel.** The close and undo messages are posted in the channel where the command was typed, like `/poke @user +1`. If the bot cannot post there, the person gets them as a direct message.
+- **If a reset fails halfway.** The season may already be saved while some scores are still on the board. Wait about a minute, then run `/poke reset` again: it finishes clearing that same season instead of creating a new one. Points given after the failure stay on the board, so it is not necessarily empty afterwards. Undoing that season does not count the leftover scores twice.
 
 Things to know:
 
@@ -82,7 +80,7 @@ Things to know:
 
 ### Manual backup before the first reset
 
-Export the current board once before the first `/poke reset confirm`. With wrangler 3:
+Export the current board once before the first `/poke reset`. With wrangler 3:
 
 ```bash
 # List the keys of the LEADERBOARD namespace
@@ -110,7 +108,7 @@ Only use this if the board itself is damaged. It **overwrites** the stored value
 npx wrangler kv bulk put --binding LEADERBOARD <file>
 ```
 
-Check the flags with `npx wrangler kv bulk put --help`. For a normal mistaken reset, use `/poke reset undo confirm` instead.
+Check the flags with `npx wrangler kv bulk put --help`. For a normal mistaken reset, use the **Hoàn tác** button instead.
 
 ## Local Development
 
