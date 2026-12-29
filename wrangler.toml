@@ -15,8 +15,8 @@ preview_id = "3697f913cebd401bb8e55a0f917c1195"
 # npx wrangler kv namespace create ARCHIVE --preview
 [[kv_namespaces]]
 binding = "ARCHIVE"
-id = "REPLACE_WITH_ARCHIVE_NAMESPACE_ID"
-preview_id = "REPLACE_WITH_ARCHIVE_PREVIEW_NAMESPACE_ID"
+id = "37eaeb07f176463b863646dbe1901ece"
+preview_id = "6d095e10921646a8be050bd223d52f98"
 
 # Who can run `/poke reset confirm` and `/poke reset undo confirm`: Slack user IDs, comma-separated. Empty = nobody.
 [vars]
