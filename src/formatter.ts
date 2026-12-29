@@ -122,6 +122,17 @@ export function formatError(message: string): SlackResponse {
   };
 }
 
+/**
+ * Shown only to someone who tries to close or undo a season without permission.
+ */
+export function formatNotAllowed(allowed: string[]): SlackResponse {
+  if (allowed.length === 0) {
+    return formatError("Nobody is allowed to reset the board yet. Nothing was changed.");
+  }
+  const names = allowed.map((id) => `<@${id}>`).join(", ");
+  return formatError(`Only ${names} can reset the board or undo a reset. Nothing was changed.`);
+}
+
 function pick<T>(pool: T[]): T {
   return pool[Math.floor(Math.random() * pool.length)];
 }
