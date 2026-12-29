@@ -1,6 +1,7 @@
 import { verifySlackRequest } from "./verify";
 import { parseCommand } from "./commands";
 import { updateStickers, getLeaderboard } from "./stickers";
+import type { StickerEntry } from "./stickers";
 import {
   closeSeason,
   restoreSeason,
@@ -16,14 +17,21 @@ import {
   formatCongratsMessage,
   formatSurpassMessage,
   formatTieMessage,
-  formatResetPreview,
-  formatUndoPreview,
+  formatEmptyBoard,
+  formatEmptyBoardModal,
+  formatNotAllowedModal,
+  formatResetModal,
   formatSeasonClosed,
+  formatSeasonClosedUndone,
+  formatCannotUndo,
   formatSeasonRestored,
   formatSeasonActionFailed,
   formatHistory,
   formatSeason,
+  RESET_CALLBACK_ID,
+  UNDO_ACTION_ID,
 } from "./formatter";
+import type { ChannelMessage } from "./formatter";
 
 export interface Env {
   LEADERBOARD: KVNamespace;
@@ -33,12 +41,147 @@ export interface Env {
   RESET_ALLOWED_USERS?: string; // Slack user IDs, comma-separated
 }
 
-/** People allowed to run `reset confirm` and `reset undo confirm`. Empty = nobody. */
+/** People allowed to close or undo a season. Empty = nobody. */
 function resetAllowedUsers(env: Env): string[] {
   return (env.RESET_ALLOWED_USERS ?? "")
     .split(",")
     .map((id) => id.trim())
     .filter(Boolean);
+}
+
+/** Call a Slack Web API method. Slack reports errors as HTTP 200 with `ok: false`. */
+async function callSlack(env: Env, method: string, payload: object): Promise<boolean> {
+  const response = await fetch(`https://slack.com/api/${method}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      Authorization: `Bearer ${env.SLACK_BOT_TOKEN}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const result = (await response.json()) as { ok: boolean; error?: string };
+  if (!result.ok) {
+    console.error(`Slack ${method} failed:`, result.error);
+  }
+  return result.ok;
+}
+
+/**
+ * Post to the channel. If the bot cannot post there (not a member), send it to the person directly:
+ * the announcement carries the only undo button, so it must not get lost.
+ */
+async function announce(
+  env: Env,
+  channelId: string,
+  userId: string,
+  message: ChannelMessage
+): Promise<void> {
+  if (!(await callSlack(env, "chat.postMessage", { channel: channelId, ...message }))) {
+    await callSlack(env, "chat.postMessage", { channel: userId, ...message });
+  }
+}
+
+/** The parts we use of what Slack sends when someone confirms the popup or presses a button. */
+interface Interaction {
+  type: string;
+  user: { id: string };
+  view?: { callback_id: string; private_metadata: string };
+  actions?: { action_id: string; value?: string }[];
+  channel?: { id: string };
+  response_url?: string;
+}
+
+async function handleInteraction(
+  interaction: Interaction,
+  env: Env,
+  ctx: ExecutionContext
+): Promise<Response> {
+  const userId = interaction.user.id;
+  const allowed = resetAllowedUsers(env);
+
+  if (
+    interaction.type === "view_submission" &&
+    interaction.view?.callback_id === RESET_CALLBACK_ID
+  ) {
+    if (!allowed.includes(userId)) {
+      return Response.json({ response_action: "update", view: formatNotAllowedModal() });
+    }
+    // Read again: scores may have changed while the popup was open
+    const entries = await getLeaderboard(env.LEADERBOARD);
+    if (entries.length === 0) {
+      return Response.json({ response_action: "update", view: formatEmptyBoardModal() });
+    }
+    ctx.waitUntil(resetSeason(env, interaction.view.private_metadata, userId, entries));
+  }
+
+  const undo = interaction.actions?.find((action) => action.action_id === UNDO_ACTION_ID);
+  if (interaction.type === "block_actions" && undo) {
+    ctx.waitUntil(undoSeason(env, interaction, undo.value ?? "", allowed));
+  }
+
+  // An empty 200 closes the popup, or tells Slack the button press was received
+  return new Response("", { status: 200 });
+}
+
+async function resetSeason(
+  env: Env,
+  channelId: string,
+  userId: string,
+  entries: StickerEntry[]
+): Promise<void> {
+  let message: ChannelMessage;
+  try {
+    message = formatSeasonClosed(
+      await closeSeason(env.LEADERBOARD, env.ARCHIVE, userId, entries)
+    );
+  } catch (err) {
+    console.error("Failed to close season:", err);
+    message = formatSeasonActionFailed("reset");
+  }
+  await announce(env, channelId, userId, message);
+}
+
+async function undoSeason(
+  env: Env,
+  interaction: Interaction,
+  closedAt: string,
+  allowed: string[]
+): Promise<void> {
+  const userId = interaction.user.id;
+  const channelId = interaction.channel?.id ?? userId;
+  const respond = async (body: object): Promise<void> => {
+    if (interaction.response_url) {
+      await fetch(interaction.response_url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify(body),
+      });
+    }
+  };
+
+  if (!allowed.includes(userId)) {
+    await respond({ replace_original: false, ...formatNotAllowed(allowed) });
+    return;
+  }
+
+  let message: ChannelMessage;
+  try {
+    // An old announcement still has its button: only the latest season can be undone
+    const season = await getLatestActiveSeason(env.ARCHIVE);
+    if (!season || season.closedAt !== closedAt) {
+      await respond({ replace_original: false, ...formatCannotUndo() });
+      return;
+    }
+    const restored = await restoreSeason(env.LEADERBOARD, env.ARCHIVE, season, userId);
+    message = formatSeasonRestored(restored);
+    await respond({ replace_original: true, ...formatSeasonClosedUndone(restored) }).catch(
+      (err) => console.error("Failed to remove the undo button:", err)
+    );
+  } catch (err) {
+    console.error("Failed to restore season:", err);
+    message = formatSeasonActionFailed("undo");
+  }
+  await announce(env, channelId, userId, message);
 }
 
 export default {
@@ -60,6 +203,13 @@ export default {
 
     // Parse the URL-encoded body from Slack
     const params = new URLSearchParams(body);
+
+    // Popup confirmations and button presses arrive as JSON in `payload`
+    const payload = params.get("payload");
+    if (payload) {
+      return handleInteraction(JSON.parse(payload) as Interaction, env, ctx);
+    }
+
     const text = params.get("text") || "";
     const channelId = params.get("channel_id") || "";
     const userId = params.get("user_id") || "";
@@ -78,17 +228,6 @@ export default {
       });
 
     let responseBody;
-
-    // Closing or undoing a season changes everyone's scores: allowed people only
-    if (
-      (command.action === "reset" || command.action === "undo") &&
-      command.confirm
-    ) {
-      const allowed = resetAllowedUsers(env);
-      if (!allowed.includes(userId)) {
-        return Response.json(formatNotAllowed(allowed));
-      }
-    }
 
     switch (command.action) {
       case "give": {
@@ -192,62 +331,30 @@ export default {
       }
 
       case "reset": {
+        const allowed = resetAllowedUsers(env);
+        if (!allowed.includes(userId)) {
+          responseBody = formatNotAllowed(allowed);
+          break;
+        }
+
         const entries = await getLeaderboard(env.LEADERBOARD);
-
-        // Preview only, or nothing to close: no writes
-        if (!command.confirm || entries.length === 0) {
-          responseBody = formatResetPreview(entries);
+        if (entries.length === 0) {
+          responseBody = formatEmptyBoard();
           break;
         }
 
-        ctx.waitUntil(
-          (async () => {
-            try {
-              const season = await closeSeason(
-                env.LEADERBOARD,
-                env.ARCHIVE,
-                userId,
-                entries
-              );
-              await postMessage(formatSeasonClosed(season));
-            } catch (err) {
-              console.error("Failed to close season:", err);
-              await postMessage(formatSeasonActionFailed("reset"));
-            }
-          })()
-        );
-
-        // Return empty 200 to suppress the slash command text
-        return new Response("", { status: 200 });
-      }
-
-      case "undo": {
-        const season = await getLatestActiveSeason(env.ARCHIVE);
-
-        // Preview only, or nothing to undo: no writes
-        if (!command.confirm || !season) {
-          responseBody = formatUndoPreview(season);
+        // Nothing is changed until the popup is confirmed (see handleInteraction)
+        const opened = await callSlack(env, "views.open", {
+          trigger_id: params.get("trigger_id") || "",
+          view: formatResetModal(entries, channelId),
+        });
+        if (!opened) {
+          responseBody = formatError(
+            "Could not open the popup. Nothing was changed, please try `/poke reset` again."
+          );
           break;
         }
 
-        ctx.waitUntil(
-          (async () => {
-            try {
-              const restored = await restoreSeason(
-                env.LEADERBOARD,
-                env.ARCHIVE,
-                season,
-                userId
-              );
-              await postMessage(formatSeasonRestored(restored));
-            } catch (err) {
-              console.error("Failed to restore season:", err);
-              await postMessage(formatSeasonActionFailed("undo"));
-            }
-          })()
-        );
-
-        // Return empty 200 to suppress the slash command text
         return new Response("", { status: 200 });
       }
 

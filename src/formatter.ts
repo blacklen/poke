@@ -4,6 +4,10 @@ import templates from "./templates.json";
 
 const MEDALS = ["🥇", "🥈", "🥉"];
 
+/** Slack sends these back when the popup is confirmed or the undo button is pressed. */
+export const RESET_CALLBACK_ID = "reset_season";
+export const UNDO_ACTION_ID = "undo_season";
+
 /**
  * Build the ranking rows (tied users grouped, medals, track) for a non-empty, pre-sorted list.
  */
@@ -93,10 +97,7 @@ export function formatHelp(): SlackResponse {
             "• `/poke @user +1` — Give stickers 🌟",
             "• `/poke @user -1` — Remove stickers",
             "• `/poke leaderboard` — View rankings 🏆",
-            "• `/poke reset` — Preview closing the season",
-            "• `/poke reset confirm` — Close the season and reset the board",
-            "• `/poke reset undo` — Preview undoing the last reset",
-            "• `/poke reset undo confirm` — Undo the last reset (adds its points back)",
+            "• `/poke reset` — Close the season and reset the board (asks first)",
             "• `/poke history` — List past seasons",
             "• `/poke history <n>` — View the full board of season n",
             "• `/poke help` — Show this message",
@@ -268,63 +269,115 @@ function championNames(entries: StickerEntry[]): string {
     .join(" - ");
 }
 
-/**
- * Preview of closing the season (ephemeral).
- */
-export function formatResetPreview(entries: StickerEntry[]): SlackResponse {
-  if (entries.length === 0) {
-    return ephemeral("🏁 *Close season*\n\n_The board is empty, there is nothing to close._");
-  }
+/** Popup without a submit button, used when there is nothing to confirm. */
+function noticeModal(text: string): Modal {
+  return {
+    type: "modal",
+    title: { type: "plain_text", text: "Chốt mùa" },
+    close: { type: "plain_text", text: "Đóng" },
+    blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
+  };
+}
 
-  return ephemeral(
-    [
-      "🏁 *Close season*",
-      "",
-      `${entries.length} people are on the board. Top 3:`,
-      ...topThreeLines(entries),
-      "",
-      "Type `/poke reset confirm` to close the season and clear the board.",
-    ].join("\n")
-  );
+/** Shown in the popup when the board became empty before it was confirmed. */
+export function formatEmptyBoardModal(): Modal {
+  return noticeModal("Bảng đang trống, không có gì để chốt.");
+}
+
+/** Shown in the popup when the person who confirmed is not allowed to reset. */
+export function formatNotAllowedModal(): Modal {
+  return noticeModal("⚠️ Bạn không có quyền chốt mùa. Chưa có gì thay đổi.");
+}
+
+/** Shown when `/poke reset` is typed on an empty board (ephemeral). */
+export function formatEmptyBoard(): SlackResponse {
+  return ephemeral("🏁 _The board is empty, there is nothing to close._");
 }
 
 /**
- * Preview of undoing the latest closed season (ephemeral).
+ * Popup asking to confirm closing the season (Vietnamese).
+ * The channel is kept in private_metadata: a popup submission does not say where it was opened.
  */
-export function formatUndoPreview(season: Season | null): SlackResponse {
-  if (!season) {
-    return ephemeral("↩️ *Undo reset*\n\n_There is no closed season to undo._");
-  }
+export function formatResetModal(entries: StickerEntry[], channelId: string): Modal {
+  return {
+    type: "modal",
+    callback_id: RESET_CALLBACK_ID,
+    private_metadata: channelId,
+    title: { type: "plain_text", text: "Chốt mùa?" },
+    submit: { type: "plain_text", text: "Chốt mùa" },
+    close: { type: "plain_text", text: "Hủy" },
+    blocks: [
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: [
+            `*${entries.length}* người đang trên bảng. Top 3:`,
+            ...topThreeLines(entries),
+            "",
+            "Mọi người sẽ về 0, kết quả được đăng vào channel này.",
+          ].join("\n"),
+        },
+      },
+    ],
+  };
+}
 
-  return ephemeral(
-    [
-      "↩️ *Undo reset*",
-      "",
-      `Season #${season.number} — ended ${formatSeasonDate(season.closedAt)}, closed by <@${season.closedBy}>. Top 3:`,
-      ...topThreeLines(season.entries),
-      "",
-      "Its points will be *added* back to the current board. Points a failed reset left there are not added twice.",
-      "If you just reset, wait about a minute before undoing.",
-      "Type `/poke reset undo confirm` to undo.",
-    ].join("\n")
-  );
+function seasonClosedLines(season: Season): string[] {
+  return [
+    `🏁 <@${season.closedBy}> đã chốt mùa *#${season.number}* (kết thúc ${formatSeasonDate(season.closedAt)}).`,
+    "",
+    `👑 Nhà vô địch: ${championNames(season.entries)} với *${season.entries[0].count}* sticker!`,
+    "",
+    "Top 3:",
+    ...topThreeLines(season.entries),
+    "",
+  ];
 }
 
 /**
- * Channel announcement after closing a season (Vietnamese).
+ * Channel announcement after closing a season (Vietnamese), with the undo button.
  */
 export function formatSeasonClosed(season: Season): ChannelMessage {
+  const message = channelMessage(
+    [...seasonClosedLines(season), "Điểm của mùa này đã được xoá khỏi bảng."].join("\n")
+  );
+  message.blocks?.push({
+    type: "actions",
+    elements: [
+      {
+        type: "button",
+        action_id: UNDO_ACTION_ID,
+        value: season.closedAt,
+        text: { type: "plain_text", text: "Hoàn tác" },
+        confirm: {
+          title: { type: "plain_text", text: "Hoàn tác chốt mùa?" },
+          text: {
+            type: "plain_text",
+            text: `Điểm của mùa #${season.number} sẽ được cộng lại vào bảng hiện tại. Nếu vừa chốt xong, hãy đợi khoảng một phút rồi hẵng hoàn tác.`,
+          },
+          confirm: { type: "plain_text", text: "Hoàn tác" },
+          deny: { type: "plain_text", text: "Hủy" },
+        },
+      },
+    ],
+  });
+  return message;
+}
+
+/**
+ * The same announcement once the season was undone: no button any more.
+ */
+export function formatSeasonClosedUndone(season: Season): ChannelMessage {
   return channelMessage(
-    [
-      `🏁 <@${season.closedBy}> đã chốt mùa *#${season.number}* (kết thúc ${formatSeasonDate(season.closedAt)}).`,
-      "",
-      `👑 Nhà vô địch: ${championNames(season.entries)} với *${season.entries[0].count}* sticker!`,
-      "",
-      "Top 3:",
-      ...topThreeLines(season.entries),
-      "",
-      "Điểm của mùa này đã được xoá khỏi bảng. Chốt nhầm? Gõ `/poke reset undo` để hoàn tác.",
-    ].join("\n")
+    [...seasonClosedLines(season), "↩️ _Mùa này đã được hoàn tác._"].join("\n")
+  );
+}
+
+/** Shown only to the person who pressed the undo button of a season that cannot be undone now. */
+export function formatCannotUndo(): SlackResponse {
+  return ephemeral(
+    "⚠️ Chưa hoàn tác được. Chỉ hoàn tác được mùa mới nhất, và mùa này có thể đã được hoàn tác rồi. Nếu vừa chốt xong, đợi khoảng một phút rồi bấm lại. Chưa có gì thay đổi."
   );
 }
 
@@ -343,10 +396,10 @@ export function formatSeasonRestored(season: Season): ChannelMessage {
 export function formatSeasonActionFailed(kind: "reset" | "undo"): ChannelMessage {
   if (kind === "reset") {
     return channelMessage(
-      "⚠️ Chốt mùa thất bại, bảng điểm có thể còn nguyên hoặc mới xoá được một phần. Đợi khoảng một phút rồi gõ lại `/poke reset confirm`: nếu mùa đã được lưu, lệnh sẽ chốt nốt đúng mùa đó và giữ lại điểm cho thêm sau khi lỗi. Hoàn tác bằng `/poke reset undo confirm` cũng không cộng đôi."
+      "⚠️ Chốt mùa thất bại, bảng điểm có thể còn nguyên hoặc mới xoá được một phần. Đợi khoảng một phút rồi gõ lại `/poke reset`: nếu mùa đã được lưu, lệnh sẽ chốt nốt đúng mùa đó và giữ lại điểm cho thêm sau khi lỗi."
     );
   }
-  return channelMessage("⚠️ Hoàn tác thất bại, có thể mới cộng lại được một phần điểm. Đừng gõ lại ngay: hãy kiểm tra `/poke leaderboard` và `/poke reset undo` (còn hiện mùa đó nghĩa là chưa hoàn tác được).");
+  return channelMessage("⚠️ Hoàn tác thất bại, có thể mới cộng lại được một phần điểm. Đừng bấm lại ngay: hãy kiểm tra `/poke leaderboard` và `/poke history` (còn hiện mùa đó nghĩa là chưa hoàn tác được).");
 }
 
 /**
@@ -384,7 +437,23 @@ export function formatSeason(season: Season): SlackResponse {
 
 type MessageBlock =
   | { type: "section"; text: { type: string; text: string } }
-  | { type: "image"; image_url: string; alt_text: string };
+  | { type: "image"; image_url: string; alt_text: string }
+  | { type: "actions"; elements: object[] };
+
+interface PlainText {
+  type: "plain_text";
+  text: string;
+}
+
+export interface Modal {
+  type: "modal";
+  callback_id?: string;
+  private_metadata?: string;
+  title: PlainText;
+  submit?: PlainText;
+  close: PlainText;
+  blocks: MessageBlock[];
+}
 
 interface SlackResponse {
   response_type: "in_channel" | "ephemeral";

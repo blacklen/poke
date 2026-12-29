@@ -93,12 +93,14 @@ export async function getLeaderboard(
   // Paginate through all keys
   do {
     const result = await kv.list({ cursor });
-    for (const key of result.keys) {
-      const record = parseRecord(await kv.get(key.name));
-      if (record.count > 0) {
-        entries.push({ userId: key.name, ...record });
-      }
-    }
+    // Read in parallel: Slack allows only 3 seconds to open the reset popup
+    const records = await Promise.all(
+      result.keys.map(async (key) => ({
+        userId: key.name,
+        ...parseRecord(await kv.get(key.name)),
+      }))
+    );
+    entries.push(...records.filter((record) => record.count > 0));
     cursor = result.list_complete ? undefined : result.cursor;
   } while (cursor);
 
