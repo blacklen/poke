@@ -18,6 +18,13 @@ binding = "ARCHIVE"
 id = "37eaeb07f176463b863646dbe1901ece"
 preview_id = "6d095e10921646a8be050bd223d52f98"
 
+# Games of `/poke start`. Create the database, then replace the placeholder:
+# npx wrangler d1 create slack-poker-games
+[[d1_databases]]
+binding = "GAMES"
+database_name = "slack-poker-games"
+database_id = "REPLACE_WITH_DATABASE_ID"
+
 # Who can use `/poke reset` and the undo button: Slack user IDs, comma-separated. Empty = nobody.
 [vars]
 RESET_ALLOWED_USERS = "U0A8AB2790E" # huongtt

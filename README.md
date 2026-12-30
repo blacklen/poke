@@ -6,9 +6,10 @@ A serverless Slack leaderboard — give and track stickers with `/poke`.
 
 | Command | Description |
 |---|---|
+| `/poke start` | Start a game: a popup asks for the players and the money |
 | `/poke @user +1` | Give 🌟 sticker(s) |
 | `/poke @user -1` | Remove 🌟 sticker(s) |
-| `/poke leaderboard` | Show rankings 🏆 |
+| `/poke leaderboard` | Show stickers, kills, money and titles of this season 🏆 |
 | `/poke reset` | Close the season: a popup asks first, then the board is archived and starts again from 0 |
 | `/poke history` | List closed seasons |
 | `/poke history <n>` | Show the full board of season `n` |
@@ -23,8 +24,9 @@ A serverless Slack leaderboard — give and track stickers with `/poke`.
    - Command: `/poke`
    - Request URL: `https://slack-poker.<your-account>.workers.dev` (update after deploy)
    - Short Description: `Give and track stickers`
-3. Under **OAuth & Permissions**, add the `chat:write` bot scope
-4. Under **Interactivity & Shortcuts**, turn on **Interactivity** and set its **Request URL** to the same URL as the command. The reset popup and the undo button need it
+   - Turn on **Escape channels, users, and links sent to your app**. Without it `/poke @user +1` saves a username while games save user IDs, and one person shows up twice on the board
+3. Under **OAuth & Permissions**, add the `chat:write` and `users:read` bot scopes (`users:read` gives the dropdowns people's names)
+4. Under **Interactivity & Shortcuts**, turn on **Interactivity** and set its **Request URL** to the same URL as the command. The popups and all buttons need it
 5. **Install App** to your workspace
 
 ### 2. Deploy the Worker
@@ -47,6 +49,10 @@ npx wrangler kv namespace create ARCHIVE
 npx wrangler kv namespace create ARCHIVE --preview
 # Copy the `preview_id` output into wrangler.toml (binding ARCHIVE)
 
+# Create the database for games, copy the `database_id` into wrangler.toml, then create its tables
+npx wrangler d1 create slack-poker-games
+npx wrangler d1 migrations apply GAMES --remote
+
 # Set your Slack signing secret (from Slack App → Basic Information → App Credentials)
 npx wrangler secret put SLACK_SIGNING_SECRET
 
@@ -60,6 +66,18 @@ npm run deploy
 ### 3. Update Slack
 
 Go back to your Slack app settings and update both **Request URLs** (the `/poke` command and **Interactivity**) to your deployed Worker URL.
+
+## Games
+
+`/poke start` posts one message that follows the game. Anyone in the channel can press its buttons.
+
+- **Ghi kill**: who knocked out whom. **Mua thêm mạng**: buy one more life, as often as wanted. A winner who used more than 2 lives gets the money but no sticker. Lines can be written down in any order.
+- The **⋯** menu: **End**, **Sửa diễn biến** (change or remove any line), **Thêm người** (someone who came late), **Hủy ván** (nothing counts).
+- **End** works once everyone but one person has lost all their lives; until then it says what is missing. It asks to confirm the winner and who came second, then posts the summary in the thread, gives the winner 1 sticker (see the 2 lives rule above) and announces kill milestones (10, 25, 50, then every 100, over all seasons). After that the game cannot be changed.
+- People who played in the channel before can be ticked in the popup; anyone else is searched by name.
+- **Money**: every life goes into the pot. Each kill pays the kill reward, the runner-up gets their lives back, and the winner takes the rest. The kill reward is at most half the price of a life, so the pot always covers it.
+- **Limits**: 2 to 20 players, one running game per channel. Poke does not know the blind level, so the deadline for buying a life is up to the players.
+- **Storage**: games are in a D1 database (`GAMES`), stickers stay in KV. Season stats are counted from the games finished between two season closings, so a reset or an undo needs no change to the games.
 
 ## Seasons: reset and undo
 
@@ -117,8 +135,11 @@ Check the flags with `npx wrangler kv bulk put --help`. For a normal mistaken re
 cp .dev.vars.example .dev.vars
 # Edit .dev.vars with your actual signing secret
 
+npx wrangler d1 migrations apply GAMES --local
 npm run dev
 ```
+
+`npm test` runs the rules and whole games against a local Worker with a fake Slack (needs Node 22.18 or newer).
 
 ## Architecture
 
@@ -127,9 +148,15 @@ src/
 ├── index.ts       # Worker entry point & request routing
 ├── verify.ts      # Slack signature verification (HMAC-SHA256)
 ├── commands.ts    # Slash command parser
+├── slack.ts       # Slack API calls and shared types
+├── give.ts        # Give stickers and post about it
+├── game.ts        # Game rules: ranking, money, titles
+├── games-db.ts    # D1-backed game storage
+├── game-handlers.ts   # /poke start, popups and buttons of a game
+├── game-formatter.ts  # Messages and popups of a game
 ├── stickers.ts    # KV-backed sticker storage
 ├── archive.ts     # Closed seasons: close, list, restore (ARCHIVE namespace)
 └── formatter.ts   # Slack Block Kit message formatting
 ```
 
-Built on **Cloudflare Workers** + **KV** — zero servers, globally distributed.
+Built on **Cloudflare Workers** + **KV** + **D1** — zero servers, globally distributed.

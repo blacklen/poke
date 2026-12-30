@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "wrangler dev",
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {

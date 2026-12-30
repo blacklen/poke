@@ -2,6 +2,7 @@ export type Command =
   | { action: "give"; targetUserId: string; targetUsername: string; amount: number }
   | { action: "leaderboard" }
   | { action: "help" }
+  | { action: "start" }
   | { action: "reset" }
   | { action: "history"; season?: number } // "history" | "history <n>"
   | { action: "error"; message: string };
@@ -12,6 +13,7 @@ export type Command =
  * Expected formats:
  *   /poke @user +1
  *   /poke @user -3
+ *   /poke start
  *   /poke leaderboard
  *   /poke help
  *   /poke reset
@@ -29,6 +31,10 @@ export function parseCommand(text: string): Command {
 
   if (trimmed === "leaderboard") {
     return { action: "leaderboard" };
+  }
+
+  if (trimmed.toLowerCase() === "start") {
+    return { action: "start" };
   }
 
   const tokens = trimmed.toLowerCase().split(/\s+/);
@@ -76,7 +82,7 @@ export function parseCommand(text: string): Command {
     return {
       action: "error",
       message:
-        "Invalid format. Use:\n• `/poke @user +1` to give 🌟\n• `/poke @user -1` to remove 🌟\n• `/poke leaderboard` to see rankings\n• `/poke reset` to close the season and reset the board\n• `/poke history` / `/poke history <n>` to see closed seasons",
+        "Invalid format. Use:\n• `/poke start` to start a game\n• `/poke @user +1` to give 🌟\n• `/poke @user -1` to remove 🌟\n• `/poke leaderboard` to see rankings\n• `/poke reset` to close the season and reset the board\n• `/poke history` / `/poke history <n>` to see closed seasons",
     };
   }
 

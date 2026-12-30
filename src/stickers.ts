@@ -60,10 +60,13 @@ export async function updateStickers(
   const current = parseRecord(await kv.get(userId));
   const newCount = Math.max(0, current.count + amount);
   const since = current.count === 0 ? Date.now() : current.since;
-  await kv.put(
-    userId,
-    JSON.stringify({ count: newCount, updatedAt: Date.now(), since })
-  );
+  const write = () =>
+    kv.put(userId, JSON.stringify({ count: newCount, updatedAt: Date.now(), since }));
+  // KV refuses a second write to the same key within a second: wait, then try once more
+  await write().catch(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await write();
+  });
   return newCount;
 }
 

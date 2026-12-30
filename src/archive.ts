@@ -70,15 +70,6 @@ export async function getLatestActiveSeason(
   return seasons.length > 0 ? seasons[seasons.length - 1] : null;
 }
 
-/** Mùa số n (theo listActiveSeasons), hoặc null. */
-export async function getSeasonByNumber(
-  archive: KVNamespace,
-  n: number
-): Promise<Season | null> {
-  const seasons = await listActiveSeasons(archive);
-  return seasons.find((season) => season.number === n) ?? null;
-}
-
 /**
  * Ghi cờ clearedAt. KV giới hạn 1 lần ghi/giây trên cùng một key, nên lỗi thì chờ rồi ghi lại một lần;
  * vẫn lỗi thì chỉ log: điểm đã xoá xong.
