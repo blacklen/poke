@@ -2,7 +2,7 @@ import type { Season } from "./archive";
 import type { StickerEntry } from "./stickers";
 import templates from "./templates.json";
 
-const MEDALS = ["🥇", "🥈", "🥉"];
+export const MEDALS = ["🥇", "🥈", "🥉"];
 
 /** Slack sends these back when the popup is confirmed or the undo button is pressed. */
 export const RESET_CALLBACK_ID = "reset_season";
@@ -94,9 +94,10 @@ export function formatHelp(): SlackResponse {
           text: [
             "🃏 *Poker Stickers* — Commands:",
             "",
+            "• `/poke start` — Start a game: kills, money and the winner's sticker 🃏",
             "• `/poke @user +1` — Give stickers 🌟",
             "• `/poke @user -1` — Remove stickers",
-            "• `/poke leaderboard` — View rankings 🏆",
+            "• `/poke leaderboard` — View rankings, kills, money and titles 🏆",
             "• `/poke reset` — Close the season and reset the board (asks first)",
             "• `/poke history` — List past seasons",
             "• `/poke history <n>` — View the full board of season n",
@@ -134,11 +135,11 @@ export function formatNotAllowed(allowed: string[]): SlackResponse {
   return formatError(`Only ${names} can reset the board or undo a reset. Nothing was changed.`);
 }
 
-function pick<T>(pool: T[]): T {
+export function pick<T>(pool: T[]): T {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
-function interpolate(template: string, vars: Record<string, string>): string {
+export function interpolate(template: string, vars: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (m, key) => vars[key] ?? m);
 }
 
@@ -426,19 +427,24 @@ export function formatHistory(seasons: Season[]): SlackResponse {
   );
 }
 
+export function formatSeasonTitle(season: Season): string {
+  return `🏆 *Season #${season.number}* — ended ${formatSeasonDate(season.closedAt)}`;
+}
+
 /**
  * Full board of a closed season (ephemeral).
  */
 export function formatSeason(season: Season): SlackResponse {
   return ephemeral(
-    `🏆 *Season #${season.number}* — ended ${formatSeasonDate(season.closedAt)}\n\n${buildRankingLines(season.entries).join("\n")}`
+    `${formatSeasonTitle(season)}\n\n${buildRankingLines(season.entries).join("\n")}`
   );
 }
 
-type MessageBlock =
+export type MessageBlock =
   | { type: "section"; text: { type: string; text: string } }
   | { type: "image"; image_url: string; alt_text: string }
-  | { type: "actions"; elements: object[] };
+  | { type: "actions"; elements: object[] }
+  | { type: "input"; block_id: string; label: PlainText; element: object; hint?: PlainText; dispatch_action?: boolean; optional?: boolean };
 
 interface PlainText {
   type: "plain_text";
@@ -455,10 +461,7 @@ export interface Modal {
   blocks: MessageBlock[];
 }
 
-interface SlackResponse {
+export interface SlackResponse {
   response_type: "in_channel" | "ephemeral";
-  blocks: Array<{
-    type: string;
-    text: { type: string; text: string };
-  }>;
+  blocks: MessageBlock[];
 }

@@ -1,22 +1,18 @@
 import { verifySlackRequest } from "./verify";
 import { parseCommand } from "./commands";
-import { updateStickers, getLeaderboard } from "./stickers";
+import { getLeaderboard } from "./stickers";
 import type { StickerEntry } from "./stickers";
 import {
   closeSeason,
   restoreSeason,
   listActiveSeasons,
   getLatestActiveSeason,
-  getSeasonByNumber,
 } from "./archive";
 import {
   formatLeaderboard,
   formatHelp,
   formatError,
   formatNotAllowed,
-  formatCongratsMessage,
-  formatSurpassMessage,
-  formatTieMessage,
   formatEmptyBoard,
   formatEmptyBoardModal,
   formatNotAllowedModal,
@@ -28,18 +24,23 @@ import {
   formatSeasonActionFailed,
   formatHistory,
   formatSeason,
+  formatSeasonTitle,
   RESET_CALLBACK_ID,
   UNDO_ACTION_ID,
 } from "./formatter";
 import type { ChannelMessage } from "./formatter";
+import {
+  handleGameButton,
+  handleGameSubmission,
+  openStartModal,
+  statsBetween,
+} from "./game-handlers";
+import { formatStatsBoard } from "./game-formatter";
+import { giveStickers } from "./give";
+import { announce, callSlack, respondTo } from "./slack";
+import type { Env, Interaction } from "./slack";
 
-export interface Env {
-  LEADERBOARD: KVNamespace;
-  ARCHIVE: KVNamespace;
-  SLACK_SIGNING_SECRET: string;
-  SLACK_BOT_TOKEN: string;
-  RESET_ALLOWED_USERS?: string; // Slack user IDs, comma-separated
-}
+export type { Env } from "./slack";
 
 /** People allowed to close or undo a season. Empty = nobody. */
 function resetAllowedUsers(env: Env): string[] {
@@ -47,48 +48,6 @@ function resetAllowedUsers(env: Env): string[] {
     .split(",")
     .map((id) => id.trim())
     .filter(Boolean);
-}
-
-/** Call a Slack Web API method. Slack reports errors as HTTP 200 with `ok: false`. */
-async function callSlack(env: Env, method: string, payload: object): Promise<boolean> {
-  const response = await fetch(`https://slack.com/api/${method}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      Authorization: `Bearer ${env.SLACK_BOT_TOKEN}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  const result = (await response.json()) as { ok: boolean; error?: string };
-  if (!result.ok) {
-    console.error(`Slack ${method} failed:`, result.error);
-  }
-  return result.ok;
-}
-
-/**
- * Post to the channel. If the bot cannot post there (not a member), send it to the person directly:
- * the announcement carries the only undo button, so it must not get lost.
- */
-async function announce(
-  env: Env,
-  channelId: string,
-  userId: string,
-  message: ChannelMessage
-): Promise<void> {
-  if (!(await callSlack(env, "chat.postMessage", { channel: channelId, ...message }))) {
-    await callSlack(env, "chat.postMessage", { channel: userId, ...message });
-  }
-}
-
-/** The parts we use of what Slack sends when someone confirms the popup or presses a button. */
-interface Interaction {
-  type: string;
-  user: { id: string };
-  view?: { callback_id: string; private_metadata: string };
-  actions?: { action_id: string; value?: string }[];
-  channel?: { id: string };
-  response_url?: string;
 }
 
 async function handleInteraction(
@@ -114,9 +73,18 @@ async function handleInteraction(
     ctx.waitUntil(resetSeason(env, interaction.view.private_metadata, userId, entries));
   }
 
+  if (interaction.type === "view_submission") {
+    const response = await handleGameSubmission(interaction, env, ctx);
+    if (response) {
+      return response;
+    }
+  }
+
   const undo = interaction.actions?.find((action) => action.action_id === UNDO_ACTION_ID);
   if (interaction.type === "block_actions" && undo) {
     ctx.waitUntil(undoSeason(env, interaction, undo.value ?? "", allowed));
+  } else if (interaction.type === "block_actions") {
+    ctx.waitUntil(handleGameButton(interaction, env));
   }
 
   // An empty 200 closes the popup, or tells Slack the button press was received
@@ -149,15 +117,7 @@ async function undoSeason(
 ): Promise<void> {
   const userId = interaction.user.id;
   const channelId = interaction.channel?.id ?? userId;
-  const respond = async (body: object): Promise<void> => {
-    if (interaction.response_url) {
-      await fetch(interaction.response_url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json; charset=utf-8" },
-        body: JSON.stringify(body),
-      });
-    }
-  };
+  const respond = (body: object) => respondTo(interaction, body);
 
   if (!allowed.includes(userId)) {
     await respond({ replace_original: false, ...formatNotAllowed(allowed) });
@@ -217,116 +177,34 @@ export default {
     // Parse the command
     const command = parseCommand(text);
 
-    const postMessage = (message: { text: string; blocks?: object[] }) =>
-      fetch("https://slack.com/api/chat.postMessage", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${env.SLACK_BOT_TOKEN}`,
-        },
-        body: JSON.stringify({ channel: channelId, ...message }),
-      });
-
     let responseBody;
 
     switch (command.action) {
       case "give": {
-        // Snapshot leaderboard before update to detect surpassing
-        const oldLeaderboard = await getLeaderboard(env.LEADERBOARD);
-        const oldRank = oldLeaderboard.findIndex((e) => e.userId === command.targetUserId);
-        const oldTotal = oldRank === -1 ? 0 : oldLeaderboard[oldRank].count;
-
-        const newTotal = await updateStickers(
-          env.LEADERBOARD,
-          command.targetUserId,
-          command.amount
-        );
-
-        // Get leaderboard to find recipient's new rank
-        const leaderboard = await getLeaderboard(env.LEADERBOARD);
-        const idx = leaderboard.findIndex((e) => e.userId === command.targetUserId);
-        // First sticker: KV is eventually consistent, so the just-written key
-        // may not be in the list yet. Fall back to ranking by count comparison.
-        const rank =
-          idx === -1
-            ? leaderboard.filter((e) => e.count > newTotal).length + 1
-            : idx + 1;
-
-        // Gather all applicable messages, then send them as a single post
-        // so multiple triggers (e.g. reaching #1 while dethroning the
-        // previous champion) don't show up as separate spammy messages.
-        const messages = [
-          formatCongratsMessage({
-            userId: command.targetUserId,
-            newTotal,
-            oldTotal,
-            rank,
-            amount: command.amount,
-          }),
-        ];
-
-        // Detect and announce surpassing or tying (only when giving stickers)
-        if (command.amount > 0) {
-          const newRank = rank - 1; // 0-indexed
-          const oldRankIdx = oldRank === -1 ? oldLeaderboard.length : oldRank;
-          const candidates = oldLeaderboard.slice(newRank, oldRankIdx).filter(
-            (e) => e.userId !== command.targetUserId
-          );
-
-          const surpassed = candidates.filter((e) => e.count < newTotal);
-          const tied = leaderboard.filter(
-            (e) => e.userId !== command.targetUserId && e.count === newTotal
-          );
-
-          if (surpassed.length > 0) {
-            const dethronedChampion =
-              oldLeaderboard.length > 0 &&
-              surpassed.some((e) => e.userId === oldLeaderboard[0].userId);
-            messages.push(
-              formatSurpassMessage(
-                command.targetUserId,
-                surpassed.map((e) => e.userId),
-                dethronedChampion
-              )
-            );
-          } else if (tied.length > 0) {
-            messages.push(
-              formatTieMessage(
-                command.targetUserId,
-                tied.map((e) => e.userId),
-                newTotal,
-                rank
-              )
-            );
-          }
-        }
-
-        // Stack every message's text on its own line in one section block,
-        // then append a single gif at the end (the last/most specific one,
-        // e.g. dethrone over plain champion) so we never end up with a gif
-        // sandwiched between texts or repeated.
-        const combinedText = messages.map((m) => m.text).join("\n\n");
-        const textBlock = {
-          type: "section" as const,
-          text: { type: "mrkdwn", text: combinedText },
-        };
-        const gifBlocks = messages.flatMap(
-          (m) => m.blocks?.filter((b) => b.type === "image") ?? []
-        );
-        const lastGif = gifBlocks[gifBlocks.length - 1];
-
-        await postMessage({
-          text: combinedText,
-          blocks: lastGif ? [textBlock, lastGif] : [textBlock],
-        });
+        await giveStickers(env, channelId, command.targetUserId, command.amount);
 
         // Return empty 200 to suppress the slash command text
         return new Response("", { status: 200 });
       }
 
+      case "start": {
+        responseBody = await openStartModal(env, channelId, params.get("trigger_id") || "");
+        if (!responseBody) {
+          return new Response("", { status: 200 });
+        }
+        break;
+      }
+
       case "leaderboard": {
-        const entries = await getLeaderboard(env.LEADERBOARD);
-        responseBody = formatLeaderboard(entries);
+        const [entries, lastSeason] = await Promise.all([
+          getLeaderboard(env.LEADERBOARD),
+          getLatestActiveSeason(env.ARCHIVE),
+        ]);
+        const stats = await statsBetween(env, lastSeason?.closedAt);
+        responseBody =
+          stats.games > 0
+            ? formatStatsBoard("🏆 *Leaderboard*", entries, stats)
+            : formatLeaderboard(entries);
         break;
       }
 
@@ -364,12 +242,20 @@ export default {
           break;
         }
 
-        const season = await getSeasonByNumber(env.ARCHIVE, command.season);
-        responseBody = season
-          ? formatSeason(season)
-          : formatError(
-              `Season #${command.season} not found. Use \`/poke history\` to list seasons.`
-            );
+        const seasons = await listActiveSeasons(env.ARCHIVE);
+        const season = seasons.find((item) => item.number === command.season);
+        if (!season) {
+          responseBody = formatError(
+            `Season #${command.season} not found. Use \`/poke history\` to list seasons.`
+          );
+          break;
+        }
+        const previous = seasons.find((item) => item.number === season.number - 1);
+        const stats = await statsBetween(env, previous?.closedAt, season.closedAt);
+        responseBody =
+          stats.games > 0
+            ? formatStatsBoard(formatSeasonTitle(season), season.entries, stats)
+            : formatSeason(season);
         break;
       }
 

@@ -195,5 +195,13 @@
         "Ai nghe gì không, hình như tiếng {surpasser} chạy ngang qua {surpassed} 👂"
       ]
     }
+  },
+  "killMilestone": {
+    "templates": [
+      "🔪 {user} vừa chạm mốc *{kills} kill*! Cả bàn né ra giùm",
+      "☠️ *{kills} kill* rồi {user} ơi, bàn này có sát thủ thật",
+      "🎯 {user} cán mốc *{kills} kill*, ai còn chip thì giữ cho kỹ",
+      "🔥 Sổ tay của {user} vừa ghi tới nạn nhân thứ *{kills}*"
+    ]
   }
 }
